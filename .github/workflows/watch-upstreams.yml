@@ -1,4 +1,4 @@
-name: Watch Upstream Releases.
+name: Watch Upstream Releases
 
 on:
   schedule:
