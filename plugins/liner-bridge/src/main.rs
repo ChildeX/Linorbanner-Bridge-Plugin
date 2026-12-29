@@ -5,10 +5,12 @@ use std::fs;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
+};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{CloseHandle, CreateMutexW};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, PostQuitMessage,
     RegisterClassW, SendMessageTimeoutW, TranslateMessage, CW_USEDEFAULT, MSG, SMTO_ABORTIFHUNG,
@@ -79,8 +81,10 @@ fn send_copydata_command(command: &str) {
     }
 
     unsafe {
-        let target = FindWindowW(SHELL_CLASS, PCWSTR::null());
-        if target.0 == 0 {
+        let Ok(target) = FindWindowW(SHELL_CLASS, PCWSTR::null()) else {
+            return;
+        };
+        if target.is_invalid() {
             return;
         }
 
@@ -96,7 +100,7 @@ fn send_copydata_command(command: &str) {
             target,
             WM_COPYDATA,
             WPARAM(0),
-            LPARAM(&cds as *const _ as isize),
+            LPARAM((&cds as *const COPYDATASTRUCT) as isize),
             SMTO_ABORTIFHUNG,
             250,
             Some(&mut result),
@@ -106,11 +110,7 @@ fn send_copydata_command(command: &str) {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
-        WM_CLOSE => {
-            PostQuitMessage(0);
-            LRESULT(0)
-        }
-        WM_DESTROY => {
+        WM_CLOSE | WM_DESTROY => {
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -122,54 +122,55 @@ fn main() {
     load_norbanner_configs();
 
     unsafe {
-        let mutex = CreateMutexW(None, false, MUTEX_NAME);
-        if let Ok(handle) = mutex {
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                let _ = CloseHandle(handle);
-                return;
-            }
+        let Ok(handle) = CreateMutexW(None, false, MUTEX_NAME) else {
+            return;
+        };
 
-            let hinstance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
-            let class_name = to_wide_null("LinorbannerBridgeWindow");
-
-            let wc = WNDCLASSW {
-                lpfnWndProc: Some(wnd_proc),
-                hInstance: hinstance.into(),
-                lpszClassName: PCWSTR(class_name.as_ptr()),
-                ..Default::default()
-            };
-
-            let _ = RegisterClassW(&wc);
-
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                BRIDGE_CLASS,
-                w!("Linorbanner Bridge"),
-                WS_OVERLAPPEDWINDOW,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                1,
-                1,
-                None,
-                None,
-                Some(hinstance.into()),
-                None,
-            );
-
-            if hwnd.is_err() {
-                let _ = CloseHandle(handle);
-                return;
-            }
-
-            send_copydata_command("LINER_BRIDGE_READY");
-
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).into() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-
+        if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
+            return;
         }
+
+        let hinstance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
+        let class_name = to_wide_null("LinorbannerBridgeWindow");
+
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinstance.into(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+
+        let _ = RegisterClassW(&wc);
+
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            BRIDGE_CLASS,
+            w!("Linorbanner Bridge"),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            1,
+            1,
+            None,
+            None,
+            Some(hinstance.into()),
+            None,
+        );
+
+        if hwnd.is_err() {
+            let _ = CloseHandle(handle);
+            return;
+        }
+
+        send_copydata_command("LINER_BRIDGE_READY");
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).into() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        let _ = CloseHandle(handle);
     }
 }
