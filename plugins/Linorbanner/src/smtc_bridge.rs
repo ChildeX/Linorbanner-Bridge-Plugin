@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+use windows::core::HSTRING;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
@@ -69,6 +70,10 @@ impl Drop for SmtcWatcher {
     }
 }
 
+fn hstring_to_string(value: &HSTRING) -> String {
+    String::from_utf16_lossy(value.as_wide())
+}
+
 fn read_current_playback() -> Option<BridgeMessage> {
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
         .ok()?
@@ -80,9 +85,9 @@ fn read_current_playback() -> Option<BridgeMessage> {
     let playback = session.GetPlaybackInfo().ok()?;
     let timeline = session.GetTimelineProperties().ok();
 
-    let title = props.Title().ok()?.to_string();
-    let artist = props.Artist().ok()?.to_string();
-    let album_raw = props.AlbumTitle().ok()?.to_string();
+    let title = hstring_to_string(&props.Title().ok()?);
+    let artist = hstring_to_string(&props.Artist().ok()?);
+    let album_raw = hstring_to_string(&props.AlbumTitle().ok()?);
     let album = if album_raw.is_empty() {
         None
     } else {
@@ -94,8 +99,8 @@ fn read_current_playback() -> Option<BridgeMessage> {
 
     let (position_ms, duration_ms) = match timeline {
         Some(tl) => {
-            let pos = tl.Position().ok()?.Duration.max(0) as u64 / 10_000;
-            let end = tl.EndTime().ok()?.Duration.max(0) as u64 / 10_000;
+            let pos = tl.Position().ok()?.duration.max(0) as u64 / 10_000;
+            let end = tl.EndTime().ok()?.duration.max(0) as u64 / 10_000;
             (pos, end)
         }
         None => (0, 0),
