@@ -1,4 +1,4 @@
-name: Release Liner Bridge (Windows x64)
+name: Release Liner Bridge (Windows x64).
 
 on:
   push:
