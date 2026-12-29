@@ -71,7 +71,7 @@ impl Drop for SmtcWatcher {
 }
 
 fn hstring_to_string(value: &HSTRING) -> String {
-    String::from_utf16_lossy(value.as_wide())
+    value.to_os_string().to_string_lossy().into_owned()
 }
 
 fn read_current_playback() -> Option<BridgeMessage> {
