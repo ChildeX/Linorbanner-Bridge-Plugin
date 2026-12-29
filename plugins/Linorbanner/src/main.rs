@@ -1,44 +1,25 @@
-use serde::Deserialize;
-use std::env;
+mod config;
+mod norbanner_ipc;
+mod protocol;
+
+use config::BridgeConfig;
+use protocol::BridgeMessage;
 use std::ffi::OsStr;
-use std::fs;
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
 };
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, PostQuitMessage,
-    RegisterClassW, SendMessageTimeoutW, TranslateMessage, CW_USEDEFAULT, MSG, SMTO_ABORTIFHUNG,
-    WINDOW_EX_STYLE, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
+    RegisterClassW, TranslateMessage, CW_USEDEFAULT, MSG, WINDOW_EX_STYLE, WM_CLOSE,
+    WM_COPYDATA, WM_DESTROY, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 const MUTEX_NAME: PCWSTR = w!("Local\\LinorbannerSingleton");
-const SHELL_CLASS: PCWSTR = w!("NorbannerShellControl");
 const BRIDGE_CLASS: PCWSTR = w!("LinorbannerWindow");
-const COPYDATA_MAGIC: usize = 0x4D55454C;
-const MAX_PAYLOAD_BYTES: usize = 4096;
-
-#[derive(Debug, Default, Deserialize)]
-struct ShellGeneralConfig {
-    language: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct ShellConfig {
-    general: Option<ShellGeneralConfig>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct LookConfig {
-    dark: Option<bool>,
-    font: Option<String>,
-    rounding: Option<f32>,
-}
 
 fn to_wide_null(value: &str) -> Vec<u16> {
     OsStr::new(value)
@@ -47,69 +28,14 @@ fn to_wide_null(value: &str) -> Vec<u16> {
         .collect()
 }
 
-fn load_norbanner_configs() {
-    if let Ok(appdata) = env::var("APPDATA") {
-        let shell_path = PathBuf::from(appdata).join("Norbanner").join("shell.json");
-        if let Ok(content) = fs::read_to_string(&shell_path) {
-            if let Ok(cfg) = serde_json::from_str::<ShellConfig>(&content) {
-                let lang = cfg
-                    .general
-                    .and_then(|g| g.language)
-                    .unwrap_or_else(|| "en".to_string());
-                println!("[linorbanner] Norbanner language: {lang}");
-            }
-        }
-    }
-
-    if let Ok(local_appdata) = env::var("LOCALAPPDATA") {
-        let look_path = PathBuf::from(local_appdata).join("Norbanner").join("look.json");
-        if let Ok(content) = fs::read_to_string(&look_path) {
-            if let Ok(cfg) = serde_json::from_str::<LookConfig>(&content) {
-                println!(
-                    "[linorbanner] Norbanner look: dark={:?}, font={:?}, rounding={:?}",
-                    cfg.dark, cfg.font, cfg.rounding
-                );
-            }
-        }
-    }
-}
-
-fn send_copydata_command(command: &str) {
-    let bytes = command.as_bytes();
-    if bytes.is_empty() || bytes.len() > MAX_PAYLOAD_BYTES {
-        return;
-    }
-
-    unsafe {
-        let Ok(target) = FindWindowW(SHELL_CLASS, PCWSTR::null()) else {
-            return;
-        };
-        if target.is_invalid() {
-            return;
-        }
-
-        let mut buffer = bytes.to_vec();
-        let cds = COPYDATASTRUCT {
-            dwData: COPYDATA_MAGIC,
-            cbData: buffer.len() as u32,
-            lpData: buffer.as_mut_ptr() as *mut _,
-        };
-
-        let mut result: usize = 0;
-        let _ = SendMessageTimeoutW(
-            target,
-            WM_COPYDATA,
-            WPARAM(0),
-            LPARAM((&cds as *const COPYDATASTRUCT) as isize),
-            SMTO_ABORTIFHUNG,
-            250,
-            Some(&mut result as *mut usize),
-        );
-    }
-}
-
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_COPYDATA => {
+            if let Some(incoming) = norbanner_ipc::parse_copydata(lparam) {
+                println!("[linorbanner][ipc] Recibido: {incoming:?}");
+            }
+            LRESULT(1)
+        }
         WM_CLOSE | WM_DESTROY => {
             PostQuitMessage(0);
             LRESULT(0)
@@ -119,7 +45,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 }
 
 fn main() {
-    load_norbanner_configs();
+    let cfg = BridgeConfig::load();
+    println!(
+        "[linorbanner] Config cargada: lang={}, dark={:?}, font={:?}, rounding={:?}, cache={}",
+        cfg.language,
+        cfg.dark,
+        cfg.font,
+        cfg.rounding,
+        cfg.cache_dir.display()
+    );
 
     unsafe {
         let Ok(handle) = CreateMutexW(None, false, MUTEX_NAME) else {
@@ -167,7 +101,19 @@ fn main() {
             return;
         }
 
-        send_copydata_command("LINER_BRIDGE_READY");
+        let ready = BridgeMessage::BridgeReady {
+            plugin: "linorbanner".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        };
+        let _ = norbanner_ipc::send_with_retry(&ready, 3, 300);
+
+        let snapshot = BridgeMessage::ConfigSnapshot {
+            language: cfg.language,
+            dark: cfg.dark,
+            font: cfg.font,
+            rounding: cfg.rounding,
+        };
+        let _ = norbanner_ipc::send_message(&snapshot);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() {
