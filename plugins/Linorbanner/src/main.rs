@@ -17,9 +17,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_EX_STYLE, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
-const MUTEX_NAME: PCWSTR = w!("Local\\NorbannerLinerBridgeSingleton");
+const MUTEX_NAME: PCWSTR = w!("Local\\LinorbannerSingleton");
 const SHELL_CLASS: PCWSTR = w!("NorbannerShellControl");
-const BRIDGE_CLASS: PCWSTR = w!("LinorbannerBridgeWindow");
+const BRIDGE_CLASS: PCWSTR = w!("LinorbannerWindow");
 const COPYDATA_MAGIC: usize = 0x4D55454C;
 const MAX_PAYLOAD_BYTES: usize = 4096;
 
@@ -132,7 +132,7 @@ fn main() {
         }
 
         let hinstance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
-        let class_name = to_wide_null("LinorbannerBridgeWindow");
+        let class_name = to_wide_null("LinorbannerWindow");
 
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
@@ -150,7 +150,7 @@ fn main() {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             BRIDGE_CLASS,
-            w!("Linorbanner Bridge"),
+            w!("Linorbanner"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
