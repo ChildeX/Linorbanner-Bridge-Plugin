@@ -56,7 +56,7 @@ fn load_norbanner_configs() {
                     .general
                     .and_then(|g| g.language)
                     .unwrap_or_else(|| "en".to_string());
-                println!("[liner-bridge] Norbanner language: {lang}");
+                println!("[linorbanner] Norbanner language: {lang}");
             }
         }
     }
@@ -66,7 +66,7 @@ fn load_norbanner_configs() {
         if let Ok(content) = fs::read_to_string(&look_path) {
             if let Ok(cfg) = serde_json::from_str::<LookConfig>(&content) {
                 println!(
-                    "[liner-bridge] Norbanner look: dark={:?}, font={:?}, rounding={:?}",
+                    "[linorbanner] Norbanner look: dark={:?}, font={:?}, rounding={:?}",
                     cfg.dark, cfg.font, cfg.rounding
                 );
             }
@@ -103,7 +103,7 @@ fn send_copydata_command(command: &str) {
             LPARAM((&cds as *const COPYDATASTRUCT) as isize),
             SMTO_ABORTIFHUNG,
             250,
-            Some(&mut result),
+            Some(&mut result as *mut usize),
         );
     }
 }
@@ -141,7 +141,11 @@ fn main() {
             ..Default::default()
         };
 
-        let _ = RegisterClassW(&wc);
+        let atom = RegisterClassW(&wc);
+        if atom == 0 {
+            let _ = CloseHandle(handle);
+            return;
+        }
 
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
