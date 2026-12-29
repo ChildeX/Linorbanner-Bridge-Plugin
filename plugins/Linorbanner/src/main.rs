@@ -1,6 +1,7 @@
 mod config;
 mod norbanner_ipc;
 mod protocol;
+mod smtc_bridge;
 
 use config::BridgeConfig;
 use protocol::BridgeMessage;
@@ -33,6 +34,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_COPYDATA => {
             if let Some(incoming) = norbanner_ipc::parse_copydata(lparam) {
                 println!("[linorbanner][ipc] Recibido: {incoming:?}");
+                if let BridgeMessage::ControlCommand { action } = incoming {
+                    let ok = smtc_bridge::execute_control_command(&action);
+                    println!("[linorbanner][smtc] Comando '{action}' -> ok={ok}");
+                }
             }
             LRESULT(1)
         }
@@ -115,12 +120,15 @@ fn main() {
         };
         let _ = norbanner_ipc::send_message(&snapshot);
 
+        let mut smtc = smtc_bridge::SmtcWatcher::start(1000);
+
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
 
+        smtc.stop();
         let _ = CloseHandle(handle);
     }
 }
