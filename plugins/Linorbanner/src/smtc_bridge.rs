@@ -24,18 +24,24 @@ impl SmtcWatcher {
 
             while !thread_stop.load(Ordering::Relaxed) {
                 if let Some(state) = read_current_playback() {
-                    let sig = format!(
-                        "{}|{}|{}|{}|{}",
-                        state.title,
-                        state.artist,
-                        state.is_playing,
-                        state.duration_ms,
-                        state.position_ms / 1000
-                    );
+                    if let BridgeMessage::PlaybackState {
+                        title,
+                        artist,
+                        is_playing,
+                        duration_ms,
+                        position_ms,
+                        ..
+                    } = &state
+                    {
+                        let sig = format!(
+                            "{title}|{artist}|{is_playing}|{duration_ms}|{}",
+                            position_ms / 1000
+                        );
 
-                    if sig != last_signature {
-                        last_signature = sig;
-                        let _ = norbanner_ipc::send_message(&state);
+                        if sig != last_signature {
+                            last_signature = sig;
+                            let _ = norbanner_ipc::send_message(&state);
+                        }
                     }
                 }
 
@@ -66,11 +72,11 @@ impl Drop for SmtcWatcher {
 fn read_current_playback() -> Option<BridgeMessage> {
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
         .ok()?
-        .get()
+        .join()
         .ok()?;
     let session = manager.GetCurrentSession().ok()?;
 
-    let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+    let props = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
     let playback = session.GetPlaybackInfo().ok()?;
     let timeline = session.GetTimelineProperties().ok();
 
@@ -108,21 +114,21 @@ fn read_current_playback() -> Option<BridgeMessage> {
 pub fn execute_control_command(action: &str) -> bool {
     let result = (|| -> windows::core::Result<()> {
         let manager =
-            GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
+            GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
         let session = manager.GetCurrentSession()?;
 
         match action {
             "play" => {
-                let _ = session.TryPlayAsync()?.get()?;
+                let _ = session.TryPlayAsync()?.join()?;
             }
             "pause" => {
-                let _ = session.TryPauseAsync()?.get()?;
+                let _ = session.TryPauseAsync()?.join()?;
             }
             "next" => {
-                let _ = session.TrySkipNextAsync()?.get()?;
+                let _ = session.TrySkipNextAsync()?.join()?;
             }
             "prev" => {
-                let _ = session.TrySkipPreviousAsync()?.get()?;
+                let _ = session.TrySkipPreviousAsync()?.join()?;
             }
             _ => {}
         }
