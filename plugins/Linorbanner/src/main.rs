@@ -1,6 +1,7 @@
 mod config;
 mod norbanner_ipc;
 mod protocol;
+mod lyrics_client;
 mod smtc_bridge;
 
 use config::BridgeConfig;
