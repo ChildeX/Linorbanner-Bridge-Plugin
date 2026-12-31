@@ -49,9 +49,11 @@ jobs:
 
       - name: Validate changelog & metadata (CI_log)
         shell: pwsh
+        env:
+          PYTHONUTF8: "1"
         run: |
           $env:PYTHONPATH = "automatics"
-          python automatics/ci_check.py --skip-cargo --cargo "${{ steps.paths.outputs.dir }}/Cargo.toml" --changelog "${{ steps.paths.outputs.dir }}/CHANGELOG.md"
+          python automatics/ci_check.py --skip-cargo --strict-from 0.1.5 --cargo "${{ steps.paths.outputs.dir }}/Cargo.toml" --changelog "${{ steps.paths.outputs.dir }}/CHANGELOG.md"
 
       - name: Check & Build (Release)
         working-directory: ${{ steps.paths.outputs.dir }}
