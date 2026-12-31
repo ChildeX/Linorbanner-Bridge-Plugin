@@ -116,3 +116,24 @@ pub fn active_line<'a>(lyrics: &'a CachedLyrics, position_ms: u64) -> Option<&'a
     }
     current
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lyrics_cache_and_lrc_flow() {
+        let dir = std::env::temp_dir().join("linorbanner_test_cache");
+        let path = cache_path(&dir, "Artist", "Song");
+        assert!(cache_key("Artist", "Song").len() > 0);
+        assert_eq!(path.parent(), Some(dir.as_path()));
+
+        let lines = parse_lrc("[00:01.00]Primera\n[00:03.00]Segunda\n");
+        let entry = CachedLyrics { lines };
+        save_cached(&dir, &entry).expect("save_cached");
+        let loaded = load_cached(&dir, "Artist", "Song").expect("load_cached");
+        let active = active_line(&loaded, 1_500).expect("active_line");
+        assert_eq!(active.text, "Primera");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

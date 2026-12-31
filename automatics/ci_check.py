@@ -64,10 +64,7 @@ def validate_changelog(
         if stripped.startswith("## ["):
             headers_found += 1
             ver_match = ANY_VERSION_HEADER_RE.match(stripped)
-            if ver_match:
-                current_version = parse_semver(ver_match.group(1))
-            else:
-                current_version = None
+            current_version = parse_semver(ver_match.group(1)) if ver_match else None
 
             if current_version is None or current_version >= strict_tuple:
                 m = HEADER_RE.match(stripped)

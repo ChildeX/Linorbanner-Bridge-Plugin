@@ -68,3 +68,18 @@ impl EqualizerEngine {
         self.previous_bands.fill(0.0);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equalizer_engine_samples_and_resets() {
+        let mut engine = EqualizerEngine::new(8, 0.35);
+        let playing: EqualizerFrame = engine.sample(true, 1_500, 180_000);
+        assert_eq!(playing.bands.len(), 8);
+        engine.reset();
+        let paused = engine.sample(false, 1_500, 180_000);
+        assert!(paused.bands.iter().all(|&v| v == 0.0));
+    }
+}
