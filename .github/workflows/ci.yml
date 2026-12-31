@@ -8,6 +8,7 @@ on:
     paths:
       - "plugins/Linorbanner/**"
       - "plugins/linorbanner/**"
+      - "automatics/**"
       - ".github/workflows/ci.yml"
   pull_request:
     branches:
@@ -46,6 +47,12 @@ jobs:
             exit 1
           }
 
+      - name: Validate changelog & metadata (CI_log)
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "automatics"
+          python automatics/ci_check.py --skip-cargo --cargo "${{ steps.paths.outputs.dir }}/Cargo.toml" --changelog "${{ steps.paths.outputs.dir }}/CHANGELOG.md"
+
       - name: Check & Build (Release)
         working-directory: ${{ steps.paths.outputs.dir }}
         run: cargo build --release --target x86_64-pc-windows-msvc
@@ -53,3 +60,11 @@ jobs:
       - name: Run unit tests
         working-directory: ${{ steps.paths.outputs.dir }}
         run: cargo test --target x86_64-pc-windows-msvc
+
+      - name: Upload CI logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-windows
+          path: plugins/Logs/CI_log/*.log
+          if-no-files-found: ignore
