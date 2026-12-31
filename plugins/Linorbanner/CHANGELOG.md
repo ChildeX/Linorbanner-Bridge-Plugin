@@ -78,4 +78,3 @@
 - `src/main.rs`: registrado el módulo `equalizer_bridge` (`mod equalizer_bridge;`) dentro del pipeline modular 
 
 xd (tets version)
-xd
