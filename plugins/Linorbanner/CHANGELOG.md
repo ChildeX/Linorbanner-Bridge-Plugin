@@ -14,8 +14,6 @@
 ### Fixed
 - Corregido el fallo de validación en GitHub Actions (`No event triggers defined in 'on'`) al completar el contenido de ambos archivos `.yml` en `.github/workflows/`[cite: 2, 3].
 
---------------------------------------------------------------------------------------------------
-
 ## [0.1.01] - Linorbanner v0.1.01 (LB_0.1.01) 2026-12-29
 
 ### Cambiado
@@ -69,4 +67,12 @@
 - En `src/lyrics_client.rs:` estructuras `LyricLine` y `CachedLyrics`, caché local por `artista/título en cache_dir, parser LRC (parse_lrc)` y selección de línea activa `(active_line).`
 
 ### Changed
-- En `src/main.rs:` registrado el módulo `lyrics_client` `(mod lyrics_client;)` manteniendo intactos el ciclo` IPC y SmtcWatcher.`
+- En `src/main.rs:` registrado el módulo `lyrics_client` `(mod lyrics_client;)` manteniendo intactos el ciclo` IPC y SmtcWatcher.
+
+## [0.1.4] - Linorbaneer v0.1.4 (LB_0.1.4)2026-12-31
+
+### Added
+- `src/equalizer_bridge.rs`: estructura `EqualizerFrame` y motor `EqualizerEngine` con suavizado temporal de bandas y cálculo de pico sincronizado con el estado de reproducción.
+
+### Changed
+- `src/main.rs`: registrado el módulo `equalizer_bridge` (`mod equalizer_bridge;`) dentro del pipeline modular.`

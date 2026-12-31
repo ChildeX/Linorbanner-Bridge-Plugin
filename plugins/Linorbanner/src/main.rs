@@ -1,4 +1,5 @@
 mod config;
+mod equalizer_bridge;
 mod norbanner_ipc;
 mod protocol;
 mod lyrics_client;
