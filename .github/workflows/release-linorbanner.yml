@@ -1,0 +1,40 @@
+name: Release Linorbanner (Windows x64)
+
+on:
+  push:
+    tags:
+      - "LB_*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain (x64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build release binary
+        working-directory: plugins/linorbanner
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Package exe and SHA-256 hash
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "plugins/linorbanner/target/x86_64-pc-windows-msvc/release/linorbanner.exe" "dist/linorbanner.exe"
+          $hash = (Get-FileHash "dist/linorbanner.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  linorbanner.exe" | Set-Content -Encoding ascii "dist/SHA256SUMS.txt"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/linorbanner.exe
+            dist/SHA256SUMS.txt

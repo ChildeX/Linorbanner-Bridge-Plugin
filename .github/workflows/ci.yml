@@ -1,0 +1,55 @@
+name: CI Build & Test
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "plugins/Linorbanner/**"
+      - "plugins/linorbanner/**"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "plugins/Linorbanner -> target"
+
+      - name: Resolve plugin directory
+        id: paths
+        shell: pwsh
+        run: |
+          if (Test-Path "plugins/Linorbanner/Cargo.toml") {
+            "dir=plugins/Linorbanner" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } elseif (Test-Path "plugins/linorbanner/Cargo.toml") {
+            "dir=plugins/linorbanner" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            Write-Error "No se encontró Cargo.toml en plugins/Linorbanner ni plugins/linorbanner"
+            exit 1
+          }
+
+      - name: Check & Build (Release)
+        working-directory: ${{ steps.paths.outputs.dir }}
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Run unit tests
+        working-directory: ${{ steps.paths.outputs.dir }}
+        run: cargo test --target x86_64-pc-windows-msvc
