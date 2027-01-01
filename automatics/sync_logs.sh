@@ -13,15 +13,17 @@ CI_WORKFLOW="CI Build & Test"
 RLS_WORKFLOW="Release Linorbanner"
 
 WAIT_FOR_COMPLETION=1
+CLEAN_FIRST=1
 POLL_SECONDS=10
 MAX_WAIT_SECONDS=600
 
 usage() {
   cat <<'EOF'
-Uso: ./automatics/sync_logs.sh [--no-wait] [--repo owner/repo] [--poll N] [--timeout N]
+Uso: ./automatics/sync_logs.sh [--no-wait] [--no-clean] [--repo owner/repo] [--poll N] [--timeout N]
 
-Sincroniza automáticamente los logs/artefactos de CI y Release desde GitHub Actions
-hacia plugins/Logs/CI_log y plugins/Logs/RLS_log (estilo Minecraft: historial + latest.log).
+Por defecto limpia logs previos en CI_log y RLS_log (conservando .gitkeep),
+descarga los artefactos en subcarpetas run_<id>/ y consolida todos los logs
+del run en latest.log fuera de la subcarpeta.
 EOF
 }
 
@@ -30,6 +32,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-wait)
       WAIT_FOR_COMPLETION=0
+      shift
+      ;;
+    --no-clean)
+      CLEAN_FIRST=0
       shift
       ;;
     --repo)
@@ -90,6 +96,11 @@ ensure_gh_path() {
   }
 }
 
+clean_logs_dir() {
+  local dir="$1"
+  find "$dir" -mindepth 1 ! -name ".gitkeep" -exec rm -rf {} +
+}
+
 latest_run_json() {
   local wf_name="$1"
   gh run list "${REPO_FLAG[@]}" --workflow "$wf_name" --limit 1 \
@@ -141,18 +152,6 @@ wait_workflow_if_running() {
   done
 }
 
-update_latest_log() {
-  local target_dir="$1"
-  local prefix="$2"
-  local latest="$target_dir/latest.log"
-
-  local newest
-  newest="$(ls -1t "$target_dir/${prefix}_"*.log 2>/dev/null | head -n 1 || true)"
-  if [[ -n "$newest" ]]; then
-    cp -f "$newest" "$latest"
-  fi
-}
-
 parse_active_artifacts() {
   local json="$1"
   printf '%s' "$json" | run_py -c '
@@ -167,6 +166,30 @@ for art in data.get("artifacts") or []:
         if name:
             print(name)
 ' | tr -d '\r'
+}
+
+build_combined_latest_log() {
+  local flow="$1"
+  local run_id="$2"
+  local run_dir="$3"
+  local latest_path="$4"
+
+  local tmp_latest
+  tmp_latest="$(mktemp)"
+  {
+    printf '=== FLOW: %s | RUN_ID: %s | GENERATED_AT: %s ===\n\n' "$flow" "$run_id" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    local found=0
+    while IFS= read -r -d '' log_file; do
+      found=1
+      echo "----- FILE: $(basename "$log_file") -----"
+      cat "$log_file"
+      printf '\n\n'
+    done < <(find "$run_dir" -maxdepth 1 -type f -name "*.log" ! -name "latest.log" -print0 | sort -z)
+    if [[ "$found" -eq 0 ]]; then
+      printf '(Sin archivos .log en %s)\n' "$run_dir"
+    fi
+  } > "$tmp_latest"
+  mv -f "$tmp_latest" "$latest_path"
 }
 
 sync_artifacts_for_run() {
@@ -192,6 +215,9 @@ sync_artifacts_for_run() {
     [[ -n "$art_name" ]] && artifact_names+=("$art_name")
   done < <(parse_active_artifacts "$artifacts_json")
 
+  local run_dir="$dest_dir/run_${run_id}"
+  mkdir -p "$run_dir"
+
   if [[ "${#artifact_names[@]}" -eq 0 ]]; then
     echo "[sync_logs][$flow] Run $run_id sin artefactos activos para descargar."
     return 0
@@ -215,7 +241,7 @@ sync_artifacts_for_run() {
     mkdir -p "$art_tmp"
     printf '[sync_logs][%s] Descargando %s de run %s...\n' "$flow" "$art" "$run_id"
     if gh run download "${REPO_FLAG[@]}" "$run_id" -n "$art" -D "$art_tmp"; then
-      find "$art_tmp" -type f -name "*.log" -exec cp -f {} "$dest_dir/" \;
+      find "$art_tmp" -type f -name "*.log" ! -name "latest.log" -a ! -name "latest.log" -exec cp -f {} "$run_dir/" \;
       downloaded=1
     else
       printf '[sync_logs][%s] Aviso: falló la descarga de %s en run %s.\n' "$flow" "$art" "$run_id" >&2
@@ -223,19 +249,22 @@ sync_artifacts_for_run() {
   done
 
   if [[ "$downloaded" -eq 1 ]]; then
-    local prefix
-    prefix="$([ "$flow" = "CI" ] && echo "CI" || echo "RLS")"
-    update_latest_log "$dest_dir" "$prefix"
+    build_combined_latest_log "$flow" "$run_id" "$run_dir" "$dest_dir/latest.log"
     printf '%s\n' "$run_id" > "$state_file"
-    echo "[sync_logs][$flow] Sincronizado run $run_id -> $dest_dir (latest.log actualizado)."
+    echo "[sync_logs][$flow] Sincronizado run $run_id -> $run_dir (latest.log consolidado)."
   else
     echo "[sync_logs][$flow] No se copiaron .log nuevos para run $run_id."
   fi
 }
 
-
 resolve_python
 ensure_gh_path
+
+if [[ "$CLEAN_FIRST" -eq 1 ]]; then
+  echo "[sync_logs] Limpiando logs previos en CI_log y RLS_log..."
+  clean_logs_dir "$CI_DIR"
+  clean_logs_dir "$RLS_DIR"
+fi
 
 wait_workflow_if_running "$CI_WORKFLOW"
 wait_workflow_if_running "$RLS_WORKFLOW"
@@ -248,3 +277,7 @@ RLS_RUN_ID="$(parse_run_field "$RLS_JSON" "databaseId")"
 
 sync_artifacts_for_run "CI" "$CI_RUN_ID" "$CI_DIR"
 sync_artifacts_for_run "RLS" "$RLS_RUN_ID" "$RLS_DIR"
+
+sed -i 's/printf '\''----- FILE: %s -----\\n'\'' "$(basename "$log_file")"/echo "----- FILE: $(basename "$log_file") -----"/' automatics/sync_logs.sh
+sed -i 's/-exec cp -f {} "\$run_dir\/" \\;/-a ! -name "latest.log" -exec cp -f {} "$run_dir\/" \\;/' automatics/sync_logs.sh
+sed -n '178,195p' automatics/sync_logs.sh

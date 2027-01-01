@@ -120,7 +120,7 @@ jobs:
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Sync Cargo.toml & CHANGELOG.md
+      - name: Collect commits & sync Cargo.toml / CHANGELOG.md
         shell: pwsh
         env:
           PYTHONUTF8: "1"
@@ -129,25 +129,30 @@ jobs:
           ADDED_NOTE: ${{ inputs.added }}
         run: |
           $env:PYTHONPATH = "automatics"
+          $changelogPath = "$env:PLUGIN_DIR/CHANGELOG.md"
+
+          python automatics/collect_commits.py --prefix "LB_" --update-changelog --changelog "$changelogPath"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           $note = if ($env:ADDED_NOTE -and $env:ADDED_NOTE.Trim() -ne "") {
             $env:ADDED_NOTE.Trim()
           } else {
             "Soporte base de automatización de releases"
           }
 
-          $hasCiLogs = Test-Path "plugins/Logs/CI_log/*.log"
+          $hasCiLogs = (Get-ChildItem -Path "plugins/Logs/CI_log" -Filter "*.log" -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
           if ($hasCiLogs) {
             python automatics/release_bump.py `
               --target-version "$env:TARGET_VER" `
               --added "$note" `
               --cargo "$env:PLUGIN_DIR/Cargo.toml" `
-              --changelog "$env:PLUGIN_DIR/CHANGELOG.md"
+              --changelog "$changelogPath"
           } else {
             python automatics/release_bump.py `
               --target-version "$env:TARGET_VER" `
               --added "$note" `
               --cargo "$env:PLUGIN_DIR/Cargo.toml" `
-              --changelog "$env:PLUGIN_DIR/CHANGELOG.md" `
+              --changelog "$changelogPath" `
               --skip-ci-check
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -211,27 +216,15 @@ jobs:
 
           "notes_file=$notesFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Package exe, SHA-256 and log folders
+      - name: Package exe and SHA-256
         shell: pwsh
         env:
           PLUGIN_DIR: ${{ steps.meta.outputs.plugin_dir }}
-          TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          New-Item -ItemType Directory -Force -Path "dist/logs/RLS_log" | Out-Null
-          New-Item -ItemType Directory -Force -Path "dist/logs/CI_log" | Out-Null
-
-          Copy-Item "$env:PLUGIN_DIR/target/x86_64-pc-windows-msvc/release/linorbanner.exe" "dist/linorbanner.exe"
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Copy-Item "$env:PLUGIN_DIR/target/x86_64-pc-windows-msvc/release/linorbanner.exe" "dist/linorbanner.exe" -Force
           $hash = (Get-FileHash "dist/linorbanner.exe" -Algorithm SHA256).Hash.ToLower()
           "$hash  linorbanner.exe" | Set-Content -Encoding ascii "dist/SHA256SUMS.txt"
-
-          if (Test-Path "plugins/Logs/RLS_log") {
-            Copy-Item "plugins/Logs/RLS_log/*.log" "dist/logs/RLS_log/" -Force
-          }
-          if (Test-Path "plugins/Logs/CI_log") {
-            Copy-Item "plugins/Logs/CI_log/*.log" "dist/logs/CI_log/" -Force
-          }
-
-          Compress-Archive -Path "dist/linorbanner.exe","dist/SHA256SUMS.txt","dist/logs" -DestinationPath "dist/linorbanner-${env:TAG}-windows-x64.zip" -Force
 
       - name: Record failure in RLS_log
         if: failure()
@@ -262,4 +255,5 @@ jobs:
           name: Linorbanner ${{ steps.meta.outputs.tag }}
           body_path: ${{ steps.notes.outputs.notes_file }}
           files: |
-            dist/linorbanner-${{ steps.meta.outputs.tag }}-windows-x64.zip
+            dist/linorbanner.exe
+            dist/SHA256SUMS.txt

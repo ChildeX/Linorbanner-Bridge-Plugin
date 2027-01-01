@@ -32,50 +32,90 @@ def resolve_base_ref(repo: Path, since: str, prefix: str) -> str | None:
     return None
 
 
-def read_commits(repo: Path, base_ref: str | None) -> list[tuple[str, str, str]]:
+def read_commits(repo: Path, base_ref: str | None) -> list[dict[str, object]]:
     rev_range = f"{base_ref}..HEAD" if base_ref else "HEAD"
-    rc, raw = git_output(repo, ["log", rev_range, "--no-merges", "--pretty=format:%h%x09%aI%x09%s"])
+    rc, raw = git_output(
+        repo,
+        ["log", rev_range, "--no-merges", "--pretty=format:%H%x1e%h%x1e%aI%x1e%s%x1e%b%x1f"],
+    )
     if rc != 0:
         raise RuntimeError(f"git log falló ({rev_range}): {raw}")
 
-    commits: list[tuple[str, str, str]] = []
-    for line in raw.splitlines():
-        if not line.strip():
+    commits: list[dict[str, object]] = []
+    for record in raw.split("\x1f"):
+        record = record.strip()
+        if not record:
             continue
-        parts = line.split("\t", 2)
-        sha = parts[0].strip()
-        date = parts[1].strip()[:10] if len(parts) > 1 else ""
-        subj = parts[2].strip() if len(parts) > 2 else ""
-        commits.append((sha, date, subj))
+        parts = record.split("\x1e")
+        full_sha = parts[0].strip() if len(parts) > 0 else ""
+        short_sha = parts[1].strip() if len(parts) > 1 else ""
+        date = parts[2].strip()[:10] if len(parts) > 2 else ""
+        subj = parts[3].strip() if len(parts) > 3 else ""
+        body = parts[4].strip() if len(parts) > 4 else ""
+
+        _, files_raw = git_output(repo, ["show", "--pretty=format:", "--name-only", full_sha])
+        files = [f.strip() for f in files_raw.splitlines() if f.strip()]
+
+        commits.append(
+            {
+                "sha": short_sha,
+                "date": date,
+                "subj": subj,
+                "body": body,
+                "files": files,
+            }
+        )
     return commits
 
 
-def group_commits(commits: list[tuple[str, str, str]]) -> dict[str, list[str]]:
-    groups: dict[str, list[str]] = {
-        "Added": [],
-        "Changed": [],
-        "Fixed": [],
-        "Other": [],
-    }
-    for sha, date, subj in commits:
-        match = CONVENTIONAL_RE.match(subj)
-        if not match:
-            groups["Other"].append(f"{subj} (`{sha}`, {date})")
-            continue
+def classify_commit(subj: str, files: list[str]) -> tuple[str, str]:
+    match = CONVENTIONAL_RE.match(subj)
+    if match:
         kind = match.group(1).lower()
         msg = match.group(3).strip()
-        entry = f"{msg} (`{sha}`, {date})"
         if kind == "feat":
-            groups["Added"].append(entry)
-        elif kind == "fix":
-            groups["Fixed"].append(entry)
-        else:
-            groups["Changed"].append(entry)
+            return "Added", msg
+        if kind == "fix":
+            return "Fixed", msg
+        return "Changed", msg
+
+    lower = subj.lower()
+    if any(k in lower for k in ("fix", "error", "bug", "fallo")):
+        return "Fixed", subj
+    if any(k in lower for k in ("add", "new", "feat", "autom", "sync", "collect")):
+        return "Added", subj
+    if files:
+        return "Changed", subj
+    return "Other", subj
+
+
+def group_commits(commits: list[dict[str, object]]) -> dict[str, list[str]]:
+    groups: dict[str, list[str]] = {"Added": [], "Changed": [], "Fixed": [], "Other": []}
+    for c in commits:
+        sha = str(c["sha"])
+        date = str(c["date"])
+        subj = str(c["subj"])
+        body = str(c["body"])
+        files = list(c["files"])  # type: ignore[arg-type]
+
+        section, msg = classify_commit(subj, files)
+        scope_files = ", ".join(f"`{f}`" for f in files[:6])
+        if len(files) > 6:
+            scope_files += f" (+{len(files) - 6} más)"
+
+        entry = f"{msg} (`{sha}`, {date})"
+        if scope_files:
+            entry += f"\n  - Archivos: {scope_files}"
+        if body:
+            first_line = body.splitlines()[0].strip()
+            if first_line:
+                entry += f"\n  - Detalle: {first_line}"
+        groups[section].append(entry)
     return groups
 
 
-def render_markdown(base_ref: str | None, groups: dict[str, list[str]]) -> str:
-    header = f"## Unreleased (since {base_ref})" if base_ref else "## Unreleased (full history)"
+def render_section(base_ref: str | None, groups: dict[str, list[str]]) -> str:
+    header = f"## [Unreleased] (desde {base_ref})" if base_ref else "## [Unreleased] (historial completo)"
     lines = [header, ""]
     for section in ("Added", "Changed", "Fixed", "Other"):
         entries = groups[section]
@@ -88,28 +128,52 @@ def render_markdown(base_ref: str | None, groups: dict[str, list[str]]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def update_changelog(changelog_path: Path, block: str) -> None:
+    if changelog_path.exists():
+        content = changelog_path.read_text(encoding="utf-8")
+    else:
+        content = "# Changelog\n\n"
+
+    unreleased_re = re.compile(r"^## \[Unreleased\][^\n]*\n.*?(?=^## \[|\Z)", re.MULTILINE | re.DOTALL)
+    if unreleased_re.search(content):
+        updated = unreleased_re.sub(block + "\n", content, count=1)
+    else:
+        lines = content.splitlines()
+        insert_idx = 1 if lines and lines[0].startswith("# ") else 0
+        prefix = "\n".join(lines[:insert_idx]).rstrip()
+        rest = "\n".join(lines[insert_idx:]).lstrip()
+        parts = [p for p in (prefix, block.strip(), rest) if p]
+        updated = "\n\n".join(parts) + "\n"
+
+    changelog_path.write_text(updated, encoding="utf-8")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Recolecta commits locales desde una ref o tag.")
+    parser = argparse.ArgumentParser(description="Recolecta commits detallados e integra [Unreleased].")
     parser.add_argument("--repo", default=".", help="Ruta del repositorio")
     parser.add_argument("--prefix", default="LB_", help="Prefijo de tags si no se pasa --since")
     parser.add_argument("--since", default="", help="Commit SHA, rama o tag base (opcional)")
-    parser.add_argument("--out", default="", help="Escribe el borrador Markdown en esta ruta")
+    parser.add_argument("--out", default="", help="Escribe borrador Markdown en esta ruta")
+    parser.add_argument("--update-changelog", action="store_true", help="Actualiza ## [Unreleased] en CHANGELOG.md")
+    parser.add_argument("--changelog", default="plugins/Linorbanner/CHANGELOG.md", help="Ruta de CHANGELOG.md")
     args = parser.parse_args()
 
     repo = Path(args.repo).resolve()
     base_ref = resolve_base_ref(repo, args.since, args.prefix)
     commits = read_commits(repo, base_ref)
     groups = group_commits(commits)
-    markdown = render_markdown(base_ref, groups)
+    block = render_section(base_ref, groups)
 
     if args.out:
-        out_path = Path(args.out)
-        if not out_path.is_absolute():
-            out_path = repo / out_path
+        out_path = Path(args.out) if Path(args.out).is_absolute() else repo / args.out
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(markdown, encoding="utf-8")
+        out_path.write_text(block, encoding="utf-8")
 
-    sys.stdout.write(markdown)
+    if args.update_changelog:
+        cl_path = Path(args.changelog) if Path(args.changelog).is_absolute() else repo / args.changelog
+        update_changelog(cl_path, block)
+
+    sys.stdout.write(block)
     return 0
 
 
