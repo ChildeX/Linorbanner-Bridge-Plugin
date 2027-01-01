@@ -1,5 +1,11 @@
 # Changelog
+## [0.1.5.5]
 
+## [0.1.5] - Linorbanner v0.1.5 (LB_0.1.5) 2027-01-01
+
+### Added
+ - Soporte base de automatización de releases.
+ 
 ## [0.1.4] - Linorbanner v0.1.4 (LB_0.1.4) 2026-12-31
 
 ### Added
