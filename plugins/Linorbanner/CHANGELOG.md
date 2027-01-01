@@ -3,7 +3,7 @@
 ## [0.1.6] - Linorbanner v0.1.6 (LB_0.1.6) 2027-01-01
 
 ### Added
-- Soporte de sincronización y validación de releases
+- Soporte de sincronización y validación de releases.
 
 ### Changed
 - Actualización de versión y sincronización con CI.
