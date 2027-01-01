@@ -6,7 +6,21 @@ import sys
 from pathlib import Path
 
 from log_manager import cleanup_old_logs, write_log
-from release_bump import INTERNAL_PATTERNS, resolve_repo_file
+import re
+INTERNAL_PATTERNS = (re.compile(r"\b(cargo|changelog|ci|workflow|runner|hook|script|toml)\b", re.IGNORECASE),)
+
+def _resolve_file(repo_root, rel_path):
+    root = Path(repo_root)
+    candidate = root / rel_path
+    if candidate.exists():
+        return candidate
+    parts = Path(rel_path).parts
+    if len(parts) >= 2 and parts[0].lower() == "plugins":
+        alt = root / "plugins" / parts[1].lower() / Path(*parts[2:])
+        if alt.exists():
+            return alt
+    return candidate
+
 
 HEADER_RE = re.compile(
     r"^## \[(\d+\.\d+\.\d+)\] - Linorbanner v(\d+\.\d+\.\d+) \(LB_(\d+\.\d+\.\d+)\) \d{4}-\d{2}-\d{2}$"
@@ -79,7 +93,7 @@ def validate_changelog(
 
         if stripped.startswith("### ") and not SECTION_RE.match(stripped):
             errors.append(f"Línea {idx}: sección no permitida -> {stripped}")
-        elif stripped.startswith("- ") and INTERNAL_PATTERNS.search(stripped):
+        elif stripped.startswith("- ") and (any(pat.search(stripped) for pat in INTERNAL_PATTERNS) if isinstance(INTERNAL_PATTERNS, (tuple, list, set)) else INTERNAL_PATTERNS.search(stripped)):
             errors.append(f"Línea {idx}: nota interna filtrable en changelog -> {stripped}")
 
     if headers_found == 0:
@@ -119,8 +133,9 @@ def main() -> None:
     parser.add_argument("--keep-logs", type=int, default=10)
     args = parser.parse_args()
 
-    cargo_path = resolve_repo_file("Cargo.toml", args.cargo)
-    changelog_path = resolve_repo_file("CHANGELOG.md", args.changelog)
+    repo_root = Path(__file__).resolve().parent.parent
+    cargo_path = _resolve_file(repo_root, args.cargo)
+    changelog_path = _resolve_file(repo_root, args.changelog)
 
     cargo_ok, cargo_msg = validate_cargo(cargo_path)
     changelog_ok, changelog_errors = validate_changelog(

@@ -6,7 +6,7 @@
 - Soporte de sincronización y validación de releases.
 
 ### Changed
-- Actualización de versión y sincronización con CI.
+- Preparación de release y empaquetado de binarios.
 
 ## [0.1.5] - Linorbanner v0.1.5 (LB_0.1.5) 2027-01-01
 
