@@ -21,6 +21,14 @@ jobs:
     runs-on: windows-latest
 
     steps:
+      - name: Validate changelog & Cargo version before CI tests
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          PYTHONPATH: "automatics"
+        run: |
+          python automatics/ci_check.py --cargo plugins/Linorbanner/Cargo.toml --changelog plugins/Linorbanner/CHANGELOG.md --skip-cargo if {$LASTEXITCODE -ne 0} { exii
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
