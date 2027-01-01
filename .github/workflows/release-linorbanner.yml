@@ -10,14 +10,6 @@ on:
         description: "Tag de release (ej. LB_0.1.6)"
         required: true
         type: string
-      added:
-        description: "Nota opcional para Added"
-        required: false
-        type: string
-      changed:
-        description: "Nota opcional para Changed"
-        required: false
-        type: string
 
 permissions:
   contents: write
@@ -65,15 +57,12 @@ jobs:
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=LB_$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Organize logs, ensure Cargo version & bump before tests
+      - name: Organize logs & validate Cargo/Changelog
         shell: pwsh
         env:
           PYTHONUTF8: "1"
           PYTHONPATH: "automatics"
           PLUGIN_DIR: ${{ steps.meta.outputs.plugin_dir }}
-          TARGET_VER: ${{ steps.meta.outputs.version }}
-          ADDED_NOTE: ${{ inputs.added }}
-          CHANGED_NOTE: ${{ inputs.changed }}
         run: |
           python -c '
           import re
@@ -103,30 +92,6 @@ jobs:
           '
 
           $cargoPath = "$env:PLUGIN_DIR/Cargo.toml"
-          $cargoRaw = Get-Content $cargoPath -Raw -Encoding UTF8
-
-          if ($cargoRaw -notmatch '(?m)^version\s*=\s*"\d+\.\d+\.\d+"') {
-            if ($cargoRaw -match '(?m)^\[package\]\s*\r?\n') {
-              $cargoRaw = [regex]::Replace(
-                $cargoRaw,
-                '(?m)^(\[package\]\s*\r?\n)',
-                "`$1version = `"$($env:TARGET_VER)`"`n",
-                1
-              )
-            } else {
-              Write-Error "No se encontró sección [package] en $cargoPath"
-              exit 1
-            }
-          } else {
-            $cargoRaw = [regex]::Replace(
-              $cargoRaw,
-              '(?m)^version\s*=\s*"\d+\.\d+\.\d+"',
-              "version = `"$($env:TARGET_VER)`"",
-              1
-            )
-          }
-          Set-Content -Path $cargoPath -Value $cargoRaw -Encoding UTF8
-
           $changelogPath = "$env:PLUGIN_DIR/CHANGELOG.md"
           $unreleasedDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log/unreleased"
           New-Item -ItemType Directory -Force -Path $unreleasedDir | Out-Null
@@ -134,29 +99,6 @@ jobs:
 
           if (Test-Path "automatics/collect_commits.py") {
             python automatics/collect_commits.py --prefix "LB_" --out "$draftPath"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-
-          $added = if ($env:ADDED_NOTE -and $env:ADDED_NOTE.Trim() -ne "") {
-            $env:ADDED_NOTE.Trim()
-          } else {
-            "Soporte de sincronización y validación de releases"
-          }
-
-          $changed = if ($env:CHANGED_NOTE -and $env:CHANGED_NOTE.Trim() -ne "") {
-            $env:CHANGED_NOTE.Trim()
-          } else {
-            "Normalización de logs por corrida y validación de Cargo.toml"
-          }
-
-          if (Test-Path "automatics/release_bump.py") {
-            python automatics/release_bump.py `
-              --target-version "$env:TARGET_VER" `
-              --added "$added" `
-              --changed "$changed" `
-              --cargo "$cargoPath" `
-              --changelog "$changelogPath" `
-              --skip-ci-check
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
@@ -277,3 +219,4 @@ jobs:
           files: |
             dist/linorbanner.exe
             dist/SHA256SUMS.txt
+            
