@@ -135,15 +135,21 @@ jobs:
             "Soporte base de automatización de releases"
           }
 
-          $ciLogs = Get-ChildItem -Path "plugins/Logs/CI_log/*.log" -ErrorAction SilentlyContinue
-          $skipCiFlag = if ($ciLogs) { @() } else { @("--skip-ci-check") }
-
-          python automatics/release_bump.py `
-            --target-version "$env:TARGET_VER" `
-            --added "$note" `
-            --cargo "$env:PLUGIN_DIR/Cargo.toml" `
-            --changelog "$env:PLUGIN_DIR/CHANGELOG.md" `
-            @skipCiFlag
+          $hasCiLogs = Test-Path "plugins/Logs/CI_log/*.log"
+          if ($hasCiLogs) {
+            python automatics/release_bump.py `
+              --target-version "$env:TARGET_VER" `
+              --added "$note" `
+              --cargo "$env:PLUGIN_DIR/Cargo.toml" `
+              --changelog "$env:PLUGIN_DIR/CHANGELOG.md"
+          } else {
+            python automatics/release_bump.py `
+              --target-version "$env:TARGET_VER" `
+              --added "$note" `
+              --cargo "$env:PLUGIN_DIR/Cargo.toml" `
+              --changelog "$env:PLUGIN_DIR/CHANGELOG.md" `
+              --skip-ci-check
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install Rust toolchain (x64)

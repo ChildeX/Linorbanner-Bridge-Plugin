@@ -27,3 +27,14 @@ rustc-ice-*.txt
 plugins/Logs/CI_log/
 plugins/Logs/RLS_log/
 *.log
+
+# Logs locales y de CI/Release (historial + latest.log)
+plugins/Logs/CI_log/*.log
+plugins/Logs/RLS_log/*.log
+!plugins/Logs/CI_log/.gitkeep
+!plugins/Logs/RLS_log/.gitkeep
+
+# Salidas de empaquetado de release
+dist/
+
+.gh_sync_state/
