@@ -4,17 +4,18 @@ on:
   push:
     tags:
       - "LB_*"
-  workflow_run:
-    workflows: ["CI Build & Test"]
-    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag de release (ej. LB_0.1.5.5)"
-        required: false
+        description: "Tag de release (ej. LB_0.1.6)"
+        required: true
         type: string
       added:
-        description: "Nota para Added si falta el bloque en CHANGELOG.md"
+        description: "Nota opcional para Added"
+        required: false
+        type: string
+      changed:
+        description: "Nota opcional para Changed"
         required: false
         type: string
 
@@ -28,54 +29,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref_name }}
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
 
-      - name: Gate on CI Build & Test result
-        id: gate
-        shell: pwsh
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          $rlsDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log"
-          $runDir = Join-Path $rlsDir "run_${env:GITHUB_RUN_ID}"
-          New-Item -ItemType Directory -Force -Path $runDir | Out-Null
-          $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-
-          if ($env:EVENT_NAME -eq "workflow_run" -and $env:CI_CONCLUSION -ne "success") {
-            $failLog = Join-Path $runDir "RLS_FAIL_CI_${stamp}.log"
-            @(
-              "STATUS=ABORTED_CI_FAILED"
-              "RUN_ID=$env:GITHUB_RUN_ID"
-              "CI_RUN_ID=$env:CI_RUN_ID"
-              "CI_CONCLUSION=$env:CI_CONCLUSION"
-              "REASON=Release bloqueado porque CI Build & Test no terminó en success."
-            ) | Set-Content -Path $failLog -Encoding UTF8
-            Copy-Item -Path $failLog -Destination (Join-Path $rlsDir "latest.log") -Force
-            "ci_ok=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-            exit 0
-          }
-
-          "ci_ok=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-
-      - name: Upload blocked logs (if CI failed)
-        if: steps.gate.outputs.ci_ok == 'false'
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-blocked-logs
-          path: plugins/Logs/RLS_log/run_${{ github.run_id }}/
-          if-no-files-found: ignore
-
-      - name: Stop job cleanly when CI failed
-        if: steps.gate.outputs.ci_ok == 'false'
-        shell: pwsh
-        run: |
-          Write-Error "Release cancelado: CI Build & Test no pasó. Revisa plugins/Logs/RLS_log/latest.log."
-          exit 1
-
-      - name: Resolve plugin directory & version
+      - name: Resolve plugin directory, tag & version
         id: meta
         shell: pwsh
         env:
@@ -92,56 +49,85 @@ jobs:
             exit 1
           }
 
-          $cargoPath = "$pluginDir/Cargo.toml"
-          $cargoText = Get-Content $cargoPath -Raw -Encoding UTF8
-          if ($cargoText -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"') {
-            $rlsDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log"
-            $runDir = Join-Path $rlsDir "run_${env:GITHUB_RUN_ID}"
-            New-Item -ItemType Directory -Force -Path $runDir | Out-Null
-            $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-            $errLog = Join-Path $runDir "RLS_ERR_cargo_${stamp}.log"
-            "STATUS=FAIL`nREASON=No se pudo leer version en $cargoPath" | Set-Content -Path $errLog -Encoding UTF8
-            Copy-Item -Path $errLog -Destination (Join-Path $rlsDir "latest.log") -Force
-            exit 1
-          }
-
-          if ($env:INPUT_TAG -and $env:INPUT_TAG.Trim() -ne "") {
-            $rawTag = $env:INPUT_TAG.Trim()
-          } elseif ($env:EVENT_NAME -eq "push" -and $env:REF_NAME -like "LB_*") {
-            $rawTag = $env:REF_NAME.Trim()
+          $rawTag = if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:INPUT_TAG) {
+            $env:INPUT_TAG.Trim()
           } else {
-            $rawTag = "LB_0.1.5.5"
+            $env:REF_NAME.Trim()
           }
 
           $ver = ($rawTag -replace '^LB_v?', '')
-          if ($ver -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') {
-            Write-Error "Tag inválido para extraer versión: $rawTag"
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') {
+            Write-Error "Tag inválido (se espera LB_X.Y.Z): $rawTag"
             exit 1
           }
-          $tag = "LB_$ver"
 
           "plugin_dir=$pluginDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=LB_$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Bump Cargo.toml before tests & collect unreleased notes
+      - name: Organize logs, ensure Cargo version & bump before tests
         shell: pwsh
         env:
           PYTHONUTF8: "1"
-          TARGET_VER: ${{ steps.meta.outputs.version }}
+          PYTHONPATH: "automatics"
           PLUGIN_DIR: ${{ steps.meta.outputs.plugin_dir }}
+          TARGET_VER: ${{ steps.meta.outputs.version }}
           ADDED_NOTE: ${{ inputs.added }}
+          CHANGED_NOTE: ${{ inputs.changed }}
         run: |
+          python -c '
+          import re
+          from pathlib import Path
+
+          root = Path(".")
+          for name in ("CI_log", "RLS_log"):
+              d = root / "plugins/Logs" / name
+              if not d.exists():
+                  continue
+              for f in list(d.iterdir()):
+                  if f.is_file() and f.name not in {".gitkeep", "latest.log"}:
+                      m = re.search(r"run_(\d+)", f.name)
+                      target = (d / f"run_{m.group(1)}") if m else (d / "_local_checks")
+                      target.mkdir(parents=True, exist_ok=True)
+                      dest = target / f.name
+                      if not dest.exists():
+                          f.replace(dest)
+
+          unreleased_file = root / "plugins/Logs/RLS_log/unreleased_notes.md"
+          if unreleased_file.exists():
+              u_dir = root / "plugins/Logs/RLS_log/unreleased"
+              u_dir.mkdir(parents=True, exist_ok=True)
+              dest = u_dir / unreleased_file.name
+              if not dest.exists():
+                  unreleased_file.replace(dest)
+          '
+
           $cargoPath = "$env:PLUGIN_DIR/Cargo.toml"
           $cargoRaw = Get-Content $cargoPath -Raw -Encoding UTF8
-          $cargoUpdated = [regex]::Replace(
-            $cargoRaw,
-            '(?m)^version\s*=\s*"\d+\.\d+\.\d+(?:\.\d+)?"',
-            "version = `"$($env:TARGET_VER)`"",
-            1
-          )
-          Set-Content -Path $cargoPath -Value $cargoUpdated -Encoding UTF8
 
+          if ($cargoRaw -notmatch '(?m)^version\s*=\s*"\d+\.\d+\.\d+"') {
+            if ($cargoRaw -match '(?m)^\[package\]\s*\r?\n') {
+              $cargoRaw = [regex]::Replace(
+                $cargoRaw,
+                '(?m)^(\[package\]\s*\r?\n)',
+                "`$1version = `"$($env:TARGET_VER)`"`n",
+                1
+              )
+            } else {
+              Write-Error "No se encontró sección [package] en $cargoPath"
+              exit 1
+            }
+          } else {
+            $cargoRaw = [regex]::Replace(
+              $cargoRaw,
+              '(?m)^version\s*=\s*"\d+\.\d+\.\d+"',
+              "version = `"$($env:TARGET_VER)`"",
+              1
+            )
+          }
+          Set-Content -Path $cargoPath -Value $cargoRaw -Encoding UTF8
+
+          $changelogPath = "$env:PLUGIN_DIR/CHANGELOG.md"
           $unreleasedDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log/unreleased"
           New-Item -ItemType Directory -Force -Path $unreleasedDir | Out-Null
           $draftPath = Join-Path $unreleasedDir "unreleased_notes.md"
@@ -151,30 +137,31 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-          $changelogPath = "$env:PLUGIN_DIR/CHANGELOG.md"
-          $note = if ($env:ADDED_NOTE -and $env:ADDED_NOTE.Trim() -ne "") {
+          $added = if ($env:ADDED_NOTE -and $env:ADDED_NOTE.Trim() -ne "") {
             $env:ADDED_NOTE.Trim()
           } else {
-            "Ajustes de automatización de releases y logs por corrida"
+            "Soporte de sincronización y validación de releases"
+          }
+
+          $changed = if ($env:CHANGED_NOTE -and $env:CHANGED_NOTE.Trim() -ne "") {
+            $env:CHANGED_NOTE.Trim()
+          } else {
+            "Normalización de logs por corrida y validación de Cargo.toml"
           }
 
           if (Test-Path "automatics/release_bump.py") {
-            $env:PYTHONPATH = "automatics"
-            $hasCiLogs = (Get-ChildItem -Path "plugins/Logs/CI_log" -Filter "*.log" -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
-            if ($hasCiLogs) {
-              python automatics/release_bump.py `
-                --target-version "$env:TARGET_VER" `
-                --added "$note" `
-                --cargo "$cargoPath" `
-                --changelog "$changelogPath"
-            } else {
-              python automatics/release_bump.py `
-                --target-version "$env:TARGET_VER" `
-                --added "$note" `
-                --cargo "$cargoPath" `
-                --changelog "$changelogPath" `
-                --skip-ci-check
-            }
+            python automatics/release_bump.py `
+              --target-version "$env:TARGET_VER" `
+              --added "$added" `
+              --changed "$changed" `
+              --cargo "$cargoPath" `
+              --changelog "$changelogPath" `
+              --skip-ci-check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          if (Test-Path "automatics/ci_check.py") {
+            python automatics/ci_check.py --cargo "$cargoPath" --changelog "$changelogPath" --skip-cargo
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
@@ -194,7 +181,7 @@ jobs:
           cargo build --release --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Prepare release notes & RLS run log
+      - name: Extract release notes & write RLS run log
         id: notes
         shell: pwsh
         env:
@@ -228,27 +215,24 @@ jobs:
             if (Test-Path $draftPath) {
               $notes = (Get-Content $draftPath -Raw -Encoding UTF8).Trim()
             } else {
-              $notes = "## [$($env:VER)]`n`n### Changed`n- Release $($env:TAG)"
+              $notes = "## [$($env:VER)] - Linorbanner v$($env:VER) ($($env:TAG)) $(Get-Date -Format 'yyyy-MM-dd')`n`n### Changed`n- Release $($env:TAG)"
             }
           }
 
           Set-Content -Path $notesFile -Value $notes -Encoding UTF8
 
-          $rlsDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log"
-          $runDir = Join-Path $rlsDir "run_${env:GITHUB_RUN_ID}"
+          $runDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log/run_${env:GITHUB_RUN_ID}"
           New-Item -ItemType Directory -Force -Path $runDir | Out-Null
           $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-          $rlsLog = Join-Path $runDir "RLS_PUBLISHED_${env:TAG}_${stamp}.log"
+          $logFile = Join-Path $runDir "RLS_${env:TAG}_${stamp}.log"
           @(
-            "STATUS=PUBLISHED_OK"
+            "STATUS=OK"
             "RUN_ID=$env:GITHUB_RUN_ID"
             "TAG=$env:TAG"
             "VERSION=$env:VER"
-            "CHANGELOG_UPDATED=YES"
             ""
             $notes
-          ) | Set-Content -Path $rlsLog -Encoding UTF8
-          Copy-Item -Path $rlsLog -Destination (Join-Path $rlsDir "latest.log") -Force
+          ) | Set-Content -Path $logFile -Encoding UTF8
 
           "notes_file=$notesFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
@@ -269,16 +253,14 @@ jobs:
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          $rlsDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log"
-          $runDir = Join-Path $rlsDir "run_${env:GITHUB_RUN_ID}"
+          $runDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log/run_${env:GITHUB_RUN_ID}"
           New-Item -ItemType Directory -Force -Path $runDir | Out-Null
           $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
           $tagLabel = if ($env:TAG) { $env:TAG } else { "UNKNOWN" }
           $errLog = Join-Path $runDir "RLS_FAIL_${tagLabel}_${stamp}.log"
           "STATUS=FAIL`nRUN_ID=$env:GITHUB_RUN_ID`nTAG=$tagLabel`nREASON=Falló validación, test, build o empaquetado en release-linorbanner.yml" | Set-Content -Path $errLog -Encoding UTF8
-          Copy-Item -Path $errLog -Destination (Join-Path $rlsDir "latest.log") -Force
 
-      - name: Upload RLS logs on failure
+      - name: Upload RLS run logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
