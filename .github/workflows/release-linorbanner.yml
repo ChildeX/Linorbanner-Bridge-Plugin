@@ -1,4 +1,4 @@
-name: Release Linorbanner (Windows x64)
+name: Release Linorbanner
 
 on:
   push:
@@ -39,17 +39,19 @@ jobs:
           CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           CI_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          New-Item -ItemType Directory -Force -Path "plugins/Logs/RLS_log" | Out-Null
+          $rlsDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log"
+          New-Item -ItemType Directory -Force -Path $rlsDir | Out-Null
           $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
 
           if ($env:EVENT_NAME -eq "workflow_run" -and $env:CI_CONCLUSION -ne "success") {
-            $failLog = "plugins/Logs/RLS_log/RLS_FAIL_CI_${stamp}.log"
+            $failLog = Join-Path $rlsDir "RLS_FAIL_CI_${stamp}.log"
             @(
               "STATUS=ABORTED_CI_FAILED"
               "CI_RUN_ID=$env:CI_RUN_ID"
               "CI_CONCLUSION=$env:CI_CONCLUSION"
               "REASON=Release bloqueado porque CI Build & Test no terminó en success."
             ) | Set-Content -Path $failLog -Encoding UTF8
+            Copy-Item -Path $failLog -Destination (Join-Path $rlsDir "latest.log") -Force
             "ci_ok=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             exit 0
           }
@@ -61,14 +63,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-blocked-logs
-          path: plugins/Logs/RLS_log/*.log
+          path: plugins/Logs/RLS_log/
           if-no-files-found: ignore
 
       - name: Stop job cleanly when CI failed
         if: steps.gate.outputs.ci_ok == 'false'
         shell: pwsh
         run: |
-          Write-Error "Release cancelado: CI Build & Test no pasó. Revisa plugins/Logs/RLS_log/."
+          Write-Error "Release cancelado: CI Build & Test no pasó. Revisa plugins/Logs/RLS_log/latest.log."
           exit 1
 
       - name: Resolve plugin directory & version
@@ -94,6 +96,7 @@ jobs:
             $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
             $errLog = "plugins/Logs/RLS_log/RLS_ERR_cargo_${stamp}.log"
             "STATUS=FAIL`nREASON=No se pudo leer version en $cargoPath" | Set-Content -Path $errLog -Encoding UTF8
+            Copy-Item -Path $errLog -Destination "plugins/Logs/RLS_log/latest.log" -Force
             exit 1
           }
           $cargoVer = $Matches[1]
@@ -186,8 +189,10 @@ jobs:
           $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
           Set-Content -Path $notesFile -Value $notes -Encoding UTF8
 
+          $rlsDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log"
+          New-Item -ItemType Directory -Force -Path $rlsDir | Out-Null
           $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-          $rlsLog = "plugins/Logs/RLS_log/RLS_PUBLISHED_${env:TAG}_${stamp}.log"
+          $rlsLog = Join-Path $rlsDir "RLS_PUBLISHED_${env:TAG}_${stamp}.log"
           @(
             "STATUS=PUBLISHED_OK"
             "TAG=$env:TAG"
@@ -196,23 +201,31 @@ jobs:
             ""
             $notes
           ) | Set-Content -Path $rlsLog -Encoding UTF8
+          Copy-Item -Path $rlsLog -Destination (Join-Path $rlsDir "latest.log") -Force
 
           "notes_file=$notesFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "rls_log=$rlsLog" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Package exe and SHA-256 hash
+      - name: Package exe, SHA-256 and log folders
         shell: pwsh
         env:
           PLUGIN_DIR: ${{ steps.meta.outputs.plugin_dir }}
-          RLS_LOG: ${{ steps.notes.outputs.rls_log }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path "dist/logs/RLS_log" | Out-Null
+          New-Item -ItemType Directory -Force -Path "dist/logs/CI_log" | Out-Null
+
           Copy-Item "$env:PLUGIN_DIR/target/x86_64-pc-windows-msvc/release/linorbanner.exe" "dist/linorbanner.exe"
           $hash = (Get-FileHash "dist/linorbanner.exe" -Algorithm SHA256).Hash.ToLower()
           "$hash  linorbanner.exe" | Set-Content -Encoding ascii "dist/SHA256SUMS.txt"
-          if (Test-Path $env:RLS_LOG) {
-            Copy-Item $env:RLS_LOG "dist/"
+
+          if (Test-Path "plugins/Logs/RLS_log") {
+            Copy-Item "plugins/Logs/RLS_log/*.log" "dist/logs/RLS_log/" -Force
           }
+          if (Test-Path "plugins/Logs/CI_log") {
+            Copy-Item "plugins/Logs/CI_log/*.log" "dist/logs/CI_log/" -Force
+          }
+
+          Compress-Archive -Path "dist/linorbanner.exe","dist/SHA256SUMS.txt","dist/logs" -DestinationPath "dist/linorbanner-${env:TAG}-windows-x64.zip" -Force
 
       - name: Record failure in RLS_log
         if: failure()
@@ -220,18 +233,20 @@ jobs:
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          New-Item -ItemType Directory -Force -Path "plugins/Logs/RLS_log" | Out-Null
+          $rlsDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/RLS_log"
+          New-Item -ItemType Directory -Force -Path $rlsDir | Out-Null
           $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
           $tagLabel = if ($env:TAG) { $env:TAG } else { "UNKNOWN" }
-          $errLog = "plugins/Logs/RLS_log/RLS_FAIL_${tagLabel}_${stamp}.log"
+          $errLog = Join-Path $rlsDir "RLS_FAIL_${tagLabel}_${stamp}.log"
           "STATUS=FAIL`nTAG=$tagLabel`nREASON=Falló validación, test, build o empaquetado en release-linorbanner.yml" | Set-Content -Path $errLog -Encoding UTF8
+          Copy-Item -Path $errLog -Destination (Join-Path $rlsDir "latest.log") -Force
 
       - name: Upload RLS logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: release-error-logs
-          path: plugins/Logs/RLS_log/*.log
+          path: plugins/Logs/RLS_log/
           if-no-files-found: ignore
 
       - name: Publish GitHub Release
@@ -241,6 +256,4 @@ jobs:
           name: Linorbanner ${{ steps.meta.outputs.tag }}
           body_path: ${{ steps.notes.outputs.notes_file }}
           files: |
-            dist/linorbanner.exe
-            dist/SHA256SUMS.txt
-            plugins/Logs/RLS_log/*.log
+            dist/linorbanner-${{ steps.meta.outputs.tag }}-windows-x64.zip

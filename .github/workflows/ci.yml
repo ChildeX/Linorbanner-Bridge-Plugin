@@ -61,12 +61,15 @@ jobs:
           PYTHONUTF8: "1"
           PLUGIN_DIR: ${{ steps.paths.outputs.dir }}
         run: |
-          New-Item -ItemType Directory -Force -Path "plugins/Logs/CI_log" | Out-Null
+          $logDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/CI_log"
+          New-Item -ItemType Directory -Force -Path $logDir | Out-Null
           $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-          Push-Location $env:PLUGIN_DIR
-          cargo build --release --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath "../../Logs/CI_log/CI_build_${stamp}.log"
+          $logFile = Join-Path $logDir "CI_build_${stamp}.log"
+          $latestFile = Join-Path $logDir "latest.log"
+
+          cargo build --release --target x86_64-pc-windows-msvc --manifest-path "$env:PLUGIN_DIR/Cargo.toml" 2>&1 | Tee-Object -FilePath $logFile
           $code = $LASTEXITCODE
-          Pop-Location
+          Copy-Item -Path $logFile -Destination $latestFile -Force
           if ($code -ne 0) { exit $code }
 
       - name: Run unit tests
@@ -75,12 +78,15 @@ jobs:
           PYTHONUTF8: "1"
           PLUGIN_DIR: ${{ steps.paths.outputs.dir }}
         run: |
-          New-Item -ItemType Directory -Force -Path "plugins/Logs/CI_log" | Out-Null
+          $logDir = Join-Path $env:GITHUB_WORKSPACE "plugins/Logs/CI_log"
+          New-Item -ItemType Directory -Force -Path $logDir | Out-Null
           $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-          Push-Location $env:PLUGIN_DIR
-          cargo test --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath "../../Logs/CI_log/CI_test_${stamp}.log"
+          $logFile = Join-Path $logDir "CI_test_${stamp}.log"
+          $latestFile = Join-Path $logDir "latest.log"
+
+          cargo test --target x86_64-pc-windows-msvc --manifest-path "$env:PLUGIN_DIR/Cargo.toml" 2>&1 | Tee-Object -FilePath $logFile
           $code = $LASTEXITCODE
-          Pop-Location
+          Copy-Item -Path $logFile -Destination $latestFile -Force
           if ($code -ne 0) { exit $code }
 
       - name: Upload CI logs
@@ -88,5 +94,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-logs-windows
-          path: plugins/Logs/CI_log/*.log
+          path: plugins/Logs/CI_log/
           if-no-files-found: ignore
