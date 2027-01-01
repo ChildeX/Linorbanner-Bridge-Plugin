@@ -9,6 +9,13 @@ CONVENTIONAL_RE = re.compile(
     re.IGNORECASE,
 )
 
+INTERNAL_PREFIXES = (
+    ".github/",
+    "automatics/",
+    "__pycache__/",
+    "plugins/Logs/",
+)
+
 
 def git_output(repo: Path, args: list[str]) -> tuple[int, str]:
     proc = subprocess.run(
@@ -54,7 +61,7 @@ def read_commits(repo: Path, base_ref: str | None) -> list[dict[str, object]]:
         body = parts[4].strip() if len(parts) > 4 else ""
 
         _, files_raw = git_output(repo, ["show", "--pretty=format:", "--name-only", full_sha])
-        files = [f.strip() for f in files_raw.splitlines() if f.strip()]
+        files = [f.strip().replace("\\", "/") for f in files_raw.splitlines() if f.strip()]
 
         commits.append(
             {
@@ -89,34 +96,40 @@ def classify_commit(subj: str, files: list[str]) -> tuple[str, str]:
     return "Other", subj
 
 
-def group_commits(commits: list[dict[str, object]]) -> dict[str, list[str]]:
+def filter_public_files(files: list[str]) -> list[str]:
+    result: list[str] = []
+    for f in files:
+        if f.startswith(INTERNAL_PREFIXES) or "/__pycache__/" in f or f.endswith(".pyc"):
+            continue
+        result.append(f)
+    return result
+
+
+def group_commits(commits: list[dict[str, object]], include_files: bool) -> dict[str, list[str]]:
     groups: dict[str, list[str]] = {"Added": [], "Changed": [], "Fixed": [], "Other": []}
     for c in commits:
         sha = str(c["sha"])
         date = str(c["date"])
         subj = str(c["subj"])
-        body = str(c["body"])
         files = list(c["files"])  # type: ignore[arg-type]
 
         section, msg = classify_commit(subj, files)
-        scope_files = ", ".join(f"`{f}`" for f in files[:6])
-        if len(files) > 6:
-            scope_files += f" (+{len(files) - 6} más)"
-
         entry = f"{msg} (`{sha}`, {date})"
-        if scope_files:
-            entry += f"\n  - Archivos: {scope_files}"
-        if body:
-            first_line = body.splitlines()[0].strip()
-            if first_line:
-                entry += f"\n  - Detalle: {first_line}"
+
+        if include_files:
+            public_files = filter_public_files(files)
+            if public_files:
+                shown = ", ".join(f"`{f}`" for f in public_files[:6])
+                if len(public_files) > 6:
+                    shown += f" (+{len(public_files) - 6} más)"
+                entry += f"\n  - Archivos: {shown}"
+
         groups[section].append(entry)
     return groups
 
 
-def render_section(base_ref: str | None, groups: dict[str, list[str]]) -> str:
-    header = f"## [Unreleased] (desde {base_ref})" if base_ref else "## [Unreleased] (historial completo)"
-    lines = [header, ""]
+def render_section(groups: dict[str, list[str]]) -> str:
+    lines = ["## [Unreleased]", ""]
     for section in ("Added", "Changed", "Fixed", "Other"):
         entries = groups[section]
         if not entries:
@@ -149,20 +162,21 @@ def update_changelog(changelog_path: Path, block: str) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Recolecta commits detallados e integra [Unreleased].")
+    parser = argparse.ArgumentParser(description="Recolecta commits e integra ## [Unreleased] limpio.")
     parser.add_argument("--repo", default=".", help="Ruta del repositorio")
     parser.add_argument("--prefix", default="LB_", help="Prefijo de tags si no se pasa --since")
     parser.add_argument("--since", default="", help="Commit SHA, rama o tag base (opcional)")
     parser.add_argument("--out", default="", help="Escribe borrador Markdown en esta ruta")
     parser.add_argument("--update-changelog", action="store_true", help="Actualiza ## [Unreleased] en CHANGELOG.md")
     parser.add_argument("--changelog", default="plugins/Linorbanner/CHANGELOG.md", help="Ruta de CHANGELOG.md")
+    parser.add_argument("--include-files", action="store_true", help="Incluye archivos públicos (solo borradores)")
     args = parser.parse_args()
 
     repo = Path(args.repo).resolve()
     base_ref = resolve_base_ref(repo, args.since, args.prefix)
     commits = read_commits(repo, base_ref)
-    groups = group_commits(commits)
-    block = render_section(base_ref, groups)
+    groups = group_commits(commits, include_files=args.include_files)
+    block = render_section(groups)
 
     if args.out:
         out_path = Path(args.out) if Path(args.out).is_absolute() else repo / args.out

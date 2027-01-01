@@ -1,20 +1,15 @@
 # Changelog
 
-## [Unreleased] (desde HEAD~5)
+## [Unreleased]
 
 ### Changed
 - add sync_logs and collect_commits automation (`6ab51f6`, 2027-01-01)
-  - Archivos: `.github/workflows/release-linorbanner.yml`, `.gitignore`, `automatics/collect_commits.py`, `automatics/sync_logs.sh`
 
 ### Fixed
 - Logs fixs (`d2e8d2e`, 2027-01-01)
-  - Archivos: `.github/workflows/ci.yml`, `.github/workflows/release-linorbanner.yml`, `automatics/log_manager.py`
 - Fix rs files (`3f9d67a`, 2027-01-01)
-  - Archivos: `.github/workflows/ci.yml`, `plugins/Linorbanner/src/equalizer_bridge.rs`, `plugins/Linorbanner/src/lyrics_client.rs`, `plugins/Linorbanner/src/main.rs`
 - fix pre release (`840629b`, 2026-12-31)
-  - Archivos: `.github/workflows/release-linorbanner.yml`, `automatics/ci_check.py`, `automatics/release_bump.py`, `plugins/Linorbanner/src/equalizer_bridge.rs`, `plugins/Linorbanner/src/lyrics_client.rs`
 - ci fixs (`84c84cf`, 2026-12-31)
-  - Archivos: `.github/workflows/ci.yml`, `automatics/__pycache__/release_bump.cpython-314.pyc`, `automatics/ci_check.py`
 
 ## [0.1.4] - Linorbanner v0.1.4 (LB_0.1.4) 2026-12-31
 
@@ -62,7 +57,7 @@
 
 ### Changed
 - Renombrado del plugin a `linorbanner`: proyecto bajo `plugins/linorbanner/` y prefijo de logs `[linorbanner]` en `src/main.rs`.
-- `plugins/linorbanner/Cargo.toml`: paquete configurado como `linorbanner` con `windows = "0.101.0"` y las features `Win32_Foundation`, `Win32_Graphics_Gdi`, `Win32_Security`, `Winorbanner_System_DataExchange`, `Win32_System_LibraryLoader`, `Win32_System_Threading` y `Win32_UI_WindowsAndMessaging`.
+- `plugins/linorbanner/Cargo.toml`: paquete configurado como `linorbanner` con `windows = "0.101.0"` y las features `Win32_Foundation`, `Win32_Graphics_Gdi`, `Win32_Security`, `Win32_System_DataExchange`, `Win32_System_LibraryLoader`, `Win32_System_Threading` y `Win32_UI_WindowsAndMessaging`.
 - Workflow de release (`LB_*`): pipeline actualizado para compilar desde `plugins/linorbanner`, empaquetar `linorbanner.exe` junto a `SHA256SUMS.txt` y usar `actions/checkout@v6` con `softprops/action-gh-release@v3`.
 - `.github/workflows/watch-upstreams.yml`: añadido `GH_REPO: ${{ github.repository }}` y `--repo` en `gh issue list` y `gh issue create`.
 - `plugins/linorbanner/src/main.rs`: adaptadas las importaciones de Win32 (`COPYDATASTRUCT`, `SendMessageTimeoutW`, `SMTO_ABORTIFHUNG`, `WM_COPYDATA`), validación de `FindWindowW` y `SendMessageTimeoutW`, `CreateMutexW` y cierre limpio del `HANDLE` si falla `RegisterClassW` o `CreateWindowExW`.
