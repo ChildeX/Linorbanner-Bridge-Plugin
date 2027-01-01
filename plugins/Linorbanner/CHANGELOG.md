@@ -73,7 +73,7 @@
 - Mutex de instancia única (`Local\NorbannerLinerBridgeSingleton`) y cierre limpio ante `WM_CLOSE`.
 - Lectura en solo lectura de `%APPDATA%\Norbanner\shell.json` (`general.language`) y `%LOCALAPPDATA%\Norbanner\look.json` (`dark`, `font`, `rounding`).
 - Envío de comandos locales `WM_COPYDATA` hacia `NorbannerShellControl` con identificador `0x4D55454C` (límite de 4096 bytes UTF-8).
-- Documentación del plugin en `plugins/liner-bridge/README.md`, `README.es.md`, `README.fr.md` y `README.pt.md`, más `README.md`, `LICENSE` (MIT) y `.gitignore` en la raíz.
+- Documentación del plugin en `plugins/liner-bridge/README.md`, `README.es.md`, `README.fr.md` y y`README.pt.md`, más `README.md`, `LICENSE` (MIT) y `.gitignore` en la raíz.
 - Workflows de GitHub Actions: `.github/workflows/watch-upstreams.yml` y `.github/workflows/release-liner-bridge.yml`.
 - Scripts auxiliares en Windows: `publish-plugin-release.bat` y `norbanner-bridge-maint.bat`.
 
