@@ -56,12 +56,32 @@ jobs:
           python automatics/ci_check.py --skip-cargo --strict-from 0.1.5 --cargo "${{ steps.paths.outputs.dir }}/Cargo.toml" --changelog "${{ steps.paths.outputs.dir }}/CHANGELOG.md"
 
       - name: Check & Build (Release)
-        working-directory: ${{ steps.paths.outputs.dir }}
-        run: cargo build --release --target x86_64-pc-windows-msvc
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          PLUGIN_DIR: ${{ steps.paths.outputs.dir }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "plugins/Logs/CI_log" | Out-Null
+          $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+          Push-Location $env:PLUGIN_DIR
+          cargo build --release --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath "../../Logs/CI_log/CI_build_${stamp}.log"
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit $code }
 
       - name: Run unit tests
-        working-directory: ${{ steps.paths.outputs.dir }}
-        run: cargo test --target x86_64-pc-windows-msvc
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          PLUGIN_DIR: ${{ steps.paths.outputs.dir }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "plugins/Logs/CI_log" | Out-Null
+          $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+          Push-Location $env:PLUGIN_DIR
+          cargo test --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath "../../Logs/CI_log/CI_test_${stamp}.log"
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit $code }
 
       - name: Upload CI logs
         if: always()

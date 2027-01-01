@@ -1,14 +1,17 @@
 mod config;
 mod equalizer_bridge;
+mod lyrics_client;
 mod norbanner_ipc;
 mod protocol;
-mod lyrics_client;
 mod smtc_bridge;
 
 use config::BridgeConfig;
+use equalizer_bridge::EqualizerEngine;
+use lyrics_client::{active_line, cache_path, load_cached, parse_lrc, save_cached, CachedLyrics};
 use protocol::BridgeMessage;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
@@ -29,6 +32,29 @@ fn to_wide_null(value: &str) -> Vec<u16> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect()
+}
+
+fn init_bridges(cache_dir: &Path) {
+    let mut eq = EqualizerEngine::new(8, 0.35);
+    let frame = eq.sample(false, 0, 0);
+    eq.reset();
+
+    let lyrics_dir = cache_dir.join("lyrics");
+    let _path = cache_path(&lyrics_dir, "Linorbanner", "Idle");
+    if let Some(cached) = load_cached(&lyrics_dir, "Linorbanner", "Idle") {
+        let _line = active_line(&cached, 0);
+    } else {
+        let entry = CachedLyrics {
+            artist: "Linorbanner".to_string(),
+            title: "Idle".to_string(),
+            source: "init".to_string(),
+            plain: Some("Ready".to_string()),
+            synced: parse_lrc("[00:00.00]Ready"),
+        };
+        let _ = save_cached(&lyrics_dir, &entry);
+    }
+
+    let _ = frame.bands.len();
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -61,6 +87,8 @@ fn main() {
         cfg.rounding,
         cfg.cache_dir.display()
     );
+
+    init_bridges(&cfg.cache_dir);
 
     unsafe {
         let Ok(handle) = CreateMutexW(None, false, MUTEX_NAME) else {

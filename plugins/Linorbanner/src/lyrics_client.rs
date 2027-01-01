@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -125,11 +127,17 @@ mod tests {
     fn lyrics_cache_and_lrc_flow() {
         let dir = std::env::temp_dir().join("linorbanner_test_cache");
         let path = cache_path(&dir, "Artist", "Song");
-        assert!(cache_key("Artist", "Song").len() > 0);
+        assert!(!cache_key("Artist", "Song").is_empty());
         assert_eq!(path.parent(), Some(dir.as_path()));
 
-        let lines = parse_lrc("[00:01.00]Primera\n[00:03.00]Segunda\n");
-        let entry = CachedLyrics { lines };
+        let synced = parse_lrc("[00:01.00]Primera\n[00:03.00]Segunda\n");
+        let entry = CachedLyrics {
+            artist: "Artist".to_string(),
+            title: "Song".to_string(),
+            source: "test".to_string(),
+            plain: Some("Primera\nSegunda".to_string()),
+            synced,
+        };
         save_cached(&dir, &entry).expect("save_cached");
         let loaded = load_cached(&dir, "Artist", "Song").expect("load_cached");
         let active = active_line(&loaded, 1_500).expect("active_line");
