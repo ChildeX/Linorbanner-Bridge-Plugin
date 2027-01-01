@@ -1,16 +1,5 @@
 # Changelog
 
-## [Unreleased]
-
-### Changed
-- add sync_logs and collect_commits automation (`6ab51f6`, 2027-01-01)
-
-### Fixed
-- Logs fixs (`d2e8d2e`, 2027-01-01)
-- Fix rs files (`3f9d67a`, 2027-01-01)
-- fix pre release (`840629b`, 2026-12-31)
-- ci fixs (`84c84cf`, 2026-12-31)
-
 ## [0.1.4] - Linorbanner v0.1.4 (LB_0.1.4) 2026-12-31
 
 ### Added
